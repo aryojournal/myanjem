@@ -1,6 +1,32 @@
 {
   "redirects": [
     {
+      "source": "/index.html",
+      "destination": "/home",
+      "permanent": true
+    },
+    {
+      "source": "/invoice.html",
+      "destination": "/invoice",
+      "permanent": true
+    },
+    {
+      "source": "/:path*",
+      "has": [
+        {
+          "type": "host",
+          "value": "myanjem\\.my\\.id"
+        }
+      ],
+      "destination": "https://www.myanjem.my.id/:path*",
+      "permanent": true
+    },
+    {
+      "source": "/",
+      "destination": "/home",
+      "permanent": true
+    },
+    {
       "source": "home.html",
       "destination": "/home",
       "permanent": true
@@ -13,26 +39,6 @@
     {
       "source": "/admin.html",
       "destination": "/mimin",
-      "permanent": true
-    },
-        {
-      "source": "ads.html",
-      "destination": "/ads",
-      "permanent": true
-    },
-        {
-      "source": "admin-ads.html",
-      "destination": "/admin-ads",
-      "permanent": true
-    },
-        {
-      "source": "analitik-ads-myanjem.html",
-      "destination": "/analitik-ads-myanjem",
-      "permanent": true
-    },
-        {
-      "source": "invoice-ads.html",
-      "destination": "/invoice-ads",
       "permanent": true
     },
     {
@@ -85,22 +91,6 @@
     {
       "source": "/track",
       "destination": "/lacak.html"
-    },
-        {
-      "source": "/ads",
-      "destination": "/ads.html"
-    },
-        {
-      "source": "/admin-ads",
-      "destination": "/admin-ads.html"
-    },
-        {
-      "source": "/analitik-ads-myanjem",
-      "destination": "/analitik-ads-myanjem.html"
-    },
-        {
-      "source": "/invoice-ads",
-      "destination": "/invoice-ads.html"
     },
     {
       "source": "/mentalhealth",

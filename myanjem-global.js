@@ -2,224 +2,263 @@
   'use strict';
 
   const API_URL = 'https://script.google.com/macros/s/AKfycbwt335iYhISEc2K3MadptgWrt23DJr72nyG_Bq5t2ItD6H4nV7LnVubpY_3LIMPHono/exec';
-  const EXPECTED_BACKEND_VERSION = '6.8.0';
-  const ROTATE_MS = 8000;
-  let bannerRoot = null;
 
-  function safeUrl(raw, allowPath){
-    const value = String(raw || '').trim();
-    if (/^https:\/\//i.test(value)) return value;
-    if (allowPath && value.startsWith('/') && !value.startsWith('//')) return value;
-    return '';
+  // Header global hanya merepresentasikan akun RIDER/penumpang.
+  // Sesi driver dan admin sepenuhnya terpisah dan tidak boleh mengambil alih
+  // tombol Login/avatar pada header, termasuk saat halaman /driver dibuka.
+  function readRiderSession(){
+    const readValue = key => {
+      try { return localStorage.getItem(key) || sessionStorage.getItem(key) || ''; }
+      catch (_) { return ''; }
+    };
+    const riderToken = readValue('ma2_rider_token');
+    if (!riderToken) return { token: '', role: '', profile: null, href: '/account' };
+
+    const raw = readValue('ma2_rider_snapshot');
+    let profile = null;
+    try { profile = raw ? JSON.parse(raw) : null; } catch (_) { profile = null; }
+    return {
+      token: riderToken,
+      role: 'rider',
+      profile: profile && typeof profile === 'object' ? profile : null,
+      href: '/account'
+    };
   }
 
-  function imageUrl(raw){
-    const value = safeUrl(raw, false);
-    if (!value) return '';
+  function safeProfilePhoto(profile){
+    if (!profile) return '';
+    const raw = String(profile.photoUrl || profile.photoURL || profile.profilePhotoUrl || profile.profilePhoto || profile.avatarUrl || profile.avatar || '').trim();
+    if (!raw) return '';
     try {
-      const url = new URL(value);
-      const host = url.hostname.toLowerCase();
-      if (['drive.google.com','docs.google.com','drive.usercontent.google.com'].includes(host)) {
-        let id = url.searchParams.get('id') || '';
-        const match = url.pathname.match(/\/file\/d\/([A-Za-z0-9_-]{10,200})/);
-        if (!id && match) id = match[1];
-        if (id && /^[A-Za-z0-9_-]{10,200}$/.test(id)) {
-          return '/api/driver-photo?id=' + encodeURIComponent(id);
-        }
-      }
-      return value;
+      const url = new URL(raw, location.origin);
+      if (url.protocol !== 'https:' && url.origin !== location.origin) return '';
+      if (url.protocol !== 'https:' && url.protocol !== 'http:') return '';
+      return url.href;
     } catch (_) { return ''; }
   }
 
-  function jsonp(action, payload){
-    return new Promise((resolve, reject) => {
-      const callback = '__ma2_cb_' + Date.now() + '_' + Math.random().toString(36).slice(2);
-      const script = document.createElement('script');
-      let settled = false;
-      let timer;
-      const cleanup = () => {
-        if (settled) return;
-        settled = true;
-        clearTimeout(timer);
-        try { delete window[callback]; } catch (_) { window[callback] = undefined; }
-        script.remove();
-      };
-      timer = setTimeout(() => { cleanup(); reject(new Error('Endpoint banner footer tidak merespons dalam 15 detik.')); }, 15000);
-      window[callback] = result => { cleanup(); resolve(result); };
-      const url = new URL(API_URL);
-      const encoded = btoa(unescape(encodeURIComponent(JSON.stringify(payload || {})))).replace(/\+/g,'-').replace(/\//g,'_').replace(/=+$/,'');
-      url.searchParams.set('ma2', '1');
-      url.searchParams.set('action', action);
-      if (encoded) url.searchParams.set('payload', encoded);
-      url.searchParams.set('callback', callback);
-      url.searchParams.set('_', String(Date.now()));
-      script.src = url.toString();
-      script.onerror = () => { cleanup(); reject(new Error('Tidak dapat menghubungi endpoint banner My ANJEM.')); };
-      document.head.appendChild(script);
+  function buildHeader(){
+    const header = document.querySelector('.app-header');
+    if (!header) return;
+
+    const session = readRiderSession();
+    const profile = session.profile || {};
+    const name = String(profile.name || (session.role === 'driver' ? 'Driver MyAnjem' : session.role === 'admin' ? 'Admin MyAnjem' : 'Akun MyAnjem')).trim();
+    const initial = (name.replace(/[^\p{L}\p{N}]/gu, '').charAt(0) || 'A').toUpperCase();
+    const photo = safeProfilePhoto(profile);
+    let logoSource = '/logo.png.png';
+    try {
+      const storedLogo = localStorage.getItem('ma2_logo') || '';
+      if (/^data:image\/(?:png|jpeg|jpg|webp|gif);base64,/i.test(storedLogo)) logoSource = storedLogo;
+      else if (/^https:\/\//i.test(storedLogo)) logoSource = storedLogo;
+    } catch (_) {}
+    const accountLabel = session.role === 'driver' ? 'Portal driver' : session.role === 'admin' ? 'Panel admin' : 'Akun saya';
+    const accountControl = session.token
+      ? `<a class="ma-profile-link" data-ma-account-link href="${session.href}" aria-label="Buka ${accountLabel} ${escapeAttribute(name)}" title="${accountLabel}">${photo ? `<img src="${escapeAttribute(photo)}" alt="">` : `<span>${escapeHtml(initial)}</span>`}</a>`
+      : '<a class="ma-login-link" data-ma-account-link href="/account?auth=login">Login</a>';
+    const mobileAccountControl = session.token
+      ? `<a class="ma-mobile-header-account ma-profile-link" data-ma-mobile-account-link href="${session.href}" aria-label="Buka ${accountLabel} ${escapeAttribute(name)}" title="${accountLabel}">${photo ? `<img src="${escapeAttribute(photo)}" alt="">` : `<span>${escapeHtml(initial)}</span>`}</a>`
+      : '<a class="ma-mobile-header-account ma-login-link" data-ma-mobile-account-link href="/account?auth=login">Login</a>';
+
+    header.innerHTML = `
+      <div class="container header-inner">
+        <a class="brand" href="/home" aria-label="MyAnjem — Beranda">
+          <span class="brand-mark" id="brandMark"><img src="${escapeAttribute(logoSource)}" alt="Logo MyAnjem"></span>
+        </a>
+        <nav class="ma-desktop-nav" aria-label="Navigasi utama">
+          <a href="/home" data-ma-topnav="home">Beranda</a>
+          <a href="/about" data-ma-topnav="about">Tentang</a>
+          <a href="/mentalhealth" data-ma-topnav="mentalhealth">Sehat Jiwa</a>
+          <a href="/invoice" data-ma-topnav="invoice">Invoice</a>
+          ${accountControl}
+        </nav>
+        <div class="ma-mobile-header-actions">
+          ${mobileAccountControl}
+          <button class="ma-menu-toggle" type="button" aria-label="Buka menu" aria-expanded="false" aria-controls="maMobileMenu" data-ma-menu-toggle>
+            <span></span><span></span><span></span>
+          </button>
+        </div>
+      </div>
+      <nav class="ma-mobile-menu" id="maMobileMenu" aria-label="Menu tambahan" hidden>
+        <a href="/home">Beranda</a>
+        <a href="/about">Tentang</a>
+        <a href="/mentalhealth">Sehat Jiwa</a>
+        <a href="/invoice">Invoice</a>
+      </nav>`;
+
+    const pathname = location.pathname.replace(/\/$/, '') || '/home';
+    const activeKey = pathname === '/' || pathname === '/home' ? 'home'
+      : pathname === '/about' ? 'about'
+      : pathname === '/mentalhealth' ? 'mentalhealth'
+      : pathname === '/invoice' ? 'invoice' : '';
+    header.querySelectorAll('[data-ma-topnav]').forEach(link => {
+      if (link.dataset.maTopnav === activeKey) link.setAttribute('aria-current', 'page');
+    });
+
+    const toggle = header.querySelector('[data-ma-menu-toggle]');
+    const menu = header.querySelector('#maMobileMenu');
+    const setMenu = open => {
+      if (!toggle || !menu) return;
+      menu.hidden = !open;
+      toggle.classList.toggle('is-open', open);
+      toggle.setAttribute('aria-expanded', String(open));
+      toggle.setAttribute('aria-label', open ? 'Tutup menu' : 'Buka menu');
+    };
+    toggle?.addEventListener('click', () => setMenu(menu.hidden));
+    menu?.querySelectorAll('a').forEach(link => link.addEventListener('click', () => setMenu(false)));
+    document.addEventListener('keydown', event => { if (event.key === 'Escape') setMenu(false); });
+    document.addEventListener('click', event => {
+      if (menu && !menu.hidden && !header.contains(event.target)) setMenu(false);
     });
   }
 
-  function adsVisitorId(){
-    try { let id=localStorage.getItem('myanjem_ads_visitor_id'); if(!id){id=(window.crypto&&crypto.randomUUID)?crypto.randomUUID():'v'+Date.now().toString(36)+Math.random().toString(36).slice(2);localStorage.setItem('myanjem_ads_visitor_id',id);} return id; }
-    catch(_){ return 'v'+Date.now().toString(36)+Math.random().toString(36).slice(2); }
-  }
-  function trackAd(item,eventType){
-    if(!item || !item.bannerId || !navigator.sendBeacon) return;
-    const payload={bannerId:String(item.bannerId),eventType,visitorId:adsVisitorId(),pagePath:location.pathname,referrer:document.referrer||'',userAgent:navigator.userAgent||''};
-    const body=new URLSearchParams({ma2:'1',action:'adsTrackEvent',payload:JSON.stringify(payload)});
-    try { navigator.sendBeacon(API_URL,body); } catch(_){ /* metrik tidak boleh mengganggu navigasi */ }
+  function buildMobileNavigation(){
+    let nav = document.querySelector('.mobile-bottom');
+    if (!nav) {
+      nav = document.createElement('nav');
+      nav.className = 'mobile-bottom';
+    }
+    const items = [
+      {key:'home', href:'/home', icon:'bx-home-alt-2', label:'Beranda'},
+      {key:'book', href:'/order', icon:'bx-map-pin', label:'Pesan'},
+      {key:'track', href:'/track', icon:'bx-current-location', label:'Lacak'},
+      {key:'driver', href:'/driver', icon:'bx-car', label:'Driver'}
+    ];
+    const path = location.pathname.replace(/\/$/, '') || '/home';
+    const active = path === '/' || path === '/home' ? 'home'
+      : path === '/order' ? 'book'
+      : path === '/track' ? 'track'
+      : path === '/driver' ? 'driver' : '';
+    nav.setAttribute('aria-label', 'Navigasi layanan');
+    nav.innerHTML = items.map(item => `<a data-nav="${item.key}" href="${item.href}"${active === item.key ? ' class="active" aria-current="page"' : ''}><i class="bx ${item.icon}" aria-hidden="true"></i><span>${item.label}</span></a>`).join('');
+    const footer = document.querySelector('footer.site-footer, footer');
+    if (footer && footer.parentNode) footer.parentNode.insertBefore(nav, footer);
+    else if (!nav.isConnected) document.body.appendChild(nav);
   }
 
   function findFooter(){
-    return document.querySelector('footer.site-footer')
-      || document.querySelector('footer.footer')
-      || document.querySelector('footer');
-  }
-
-  function makeElement(tag, className, text){
-    const el = document.createElement(tag);
-    if (className) el.className = className;
-    if (text !== undefined) el.textContent = text;
-    return el;
-  }
-
-  function createFooterBanner(items){
-    const footer = findFooter();
-    if (!footer || !footer.parentNode || !items.length) return;
-
-    const root = makeElement('section', 'myanjem-footer-ads');
-    root.id = 'myanjem-footer-ads';
-    root.setAttribute('aria-label', 'Banner promosi My ANJEM');
-
-    const heading = makeElement('div', 'myanjem-footer-ad-heading');
-    const label = makeElement('span', 'myanjem-footer-ad-label', 'PROMO & INFORMASI');
-    const note = makeElement('span', 'myanjem-footer-ad-note', 'Pilihan penawaran untukmu');
-    heading.append(label, note);
-
-    const frame = makeElement('div', 'myanjem-footer-ad-frame');
-    const stage = makeElement('div', 'myanjem-footer-ad-stage');
-    const controls = makeElement('div', 'myanjem-footer-ad-controls');
-    const previous = makeElement('button', 'myanjem-footer-ad-arrow is-prev', '‹');
-    previous.type = 'button';
-    previous.setAttribute('aria-label', 'Banner sebelumnya');
-    const next = makeElement('button', 'myanjem-footer-ad-arrow is-next', '›');
-    next.type = 'button';
-    next.setAttribute('aria-label', 'Banner berikutnya');
-    controls.append(previous, next);
-
-    const meta = makeElement('div', 'myanjem-footer-ad-meta');
-    const title = makeElement('div', 'myanjem-footer-ad-title');
-    const dots = makeElement('div', 'myanjem-footer-ad-dots');
-    meta.append(title, dots);
-    frame.append(stage, controls);
-    root.append(heading, frame, meta);
-    footer.parentNode.insertBefore(root, footer);
-    bannerRoot = root;
-
-    let index = 0;
-    let timer = null;
-    let currentItem = null;
-    let isInView = false;
-    let lastImpressionBanner = '';
-    function recordVisibleImpression(){
-      if(!isInView || !currentItem || !currentItem.bannerId) return;
-      const key=String(currentItem.bannerId);
-      if(key===lastImpressionBanner) return;
-      lastImpressionBanner=key;
-      trackAd(currentItem,'IMPRESSION');
-    }
-    if('IntersectionObserver' in window){
-      const observer=new IntersectionObserver(entries=>{
-        entries.forEach(entry=>{
-          if(entry.target===root){isInView=entry.isIntersecting && entry.intersectionRatio>=0.5;recordVisibleImpression();}
-        });
-      },{threshold:[0,0.5,1]});
-      observer.observe(root);
-    }else{
-      isInView=true;
-    }
-    const dotButtons = items.map((item, i) => {
-      const dot = makeElement('button', 'myanjem-footer-ad-dot');
-      dot.type = 'button';
-      dot.setAttribute('aria-label', 'Tampilkan banner ' + (i + 1));
-      dot.addEventListener('click', () => show(i, true));
-      dots.append(dot);
-      return dot;
-    });
-
-    function stopRotation(){ if (timer) { clearInterval(timer); timer = null; } }
-    function startRotation(){
-      stopRotation();
-      if (items.length < 2 || document.hidden) return;
-      timer = setInterval(() => show((index + 1) % items.length, false), ROTATE_MS);
-    }
-
-    function show(nextIndex, interacted){
-      index = (nextIndex + items.length) % items.length;
-      const item = items[index];
-      currentItem=item;
-      lastImpressionBanner='';
-      recordVisibleImpression();
-      const src = imageUrl(item.imageUrl);
-      stage.replaceChildren();
-      const image = makeElement('img', 'myanjem-footer-ad-image');
-      image.src = src;
-      image.alt = String(item.altText || item.title || 'Banner promosi My ANJEM');
-      image.loading = 'lazy';
-      image.decoding = 'async';
-      image.addEventListener('error', () => {
-        const fallback = makeElement('div', 'myanjem-footer-ad-fallback', 'Banner tidak dapat dimuat. Periksa URL gambar dan izin aksesnya di dashboard admin.');
-        stage.replaceChildren(fallback);
-      }, { once: true });
-
-      const target = safeUrl(item.targetUrl, true);
-      if (target){
-        const link = makeElement('a', 'myanjem-footer-ad-link');
-        link.href = target;
-        link.setAttribute('aria-label', 'Buka ' + String(item.title || 'informasi promosi'));
-        if (/^https:\/\//i.test(target)){ link.target = '_blank'; link.rel = 'noopener noreferrer'; }
-        link.addEventListener('click', () => trackAd(item,'CLICK'), { passive: true });
-        link.append(image);
-        stage.append(link);
-      } else stage.append(image);
-
-      title.textContent = String(item.title || 'Informasi My ANJEM');
-      dotButtons.forEach((dot, i) => {
-        dot.classList.toggle('is-active', i === index);
-        dot.setAttribute('aria-current', i === index ? 'true' : 'false');
-      });
-      previous.hidden = next.hidden = items.length < 2;
-      if (interacted) startRotation();
-    }
-
-    previous.addEventListener('click', () => show(index - 1, true));
-    next.addEventListener('click', () => show(index + 1, true));
-    root.addEventListener('mouseenter', stopRotation);
-    root.addEventListener('mouseleave', startRotation);
-    root.addEventListener('focusin', stopRotation);
-    root.addEventListener('focusout', event => {
-      if (!root.contains(event.relatedTarget)) startRotation();
-    });
-    document.addEventListener('visibilitychange', () => document.hidden ? stopRotation() : startRotation());
-
-    show(0, false);
-    startRotation();
-  }
-
-  async function loadFooterBanners(){
-    try {
-      const result = await jsonp('footerBanners');
-      if (!result || result.ok !== true) throw new Error(result && result.message ? result.message : 'Respons API banner footer tidak valid.');
-      if (String(result.version || '') !== EXPECTED_BACKEND_VERSION) {
-        throw new Error('Backend banner harus versi ' + EXPECTED_BACKEND_VERSION + ' (terdeteksi ' + String(result.version || 'tanpa versi') + ').');
+    let footer = document.querySelector('footer.site-footer');
+    if (!footer) footer = document.querySelector('footer');
+    if (!footer) {
+      const legacyFooter = document.querySelector('.footer');
+      if (legacyFooter) {
+        footer = document.createElement('footer');
+        footer.className = 'footer';
+        footer.innerHTML = legacyFooter.innerHTML;
+        legacyFooter.replaceWith(footer);
       }
-      const items = (Array.isArray(result.banners) ? result.banners : [])
-        .filter(item => item && imageUrl(item.imageUrl));
-      if (!items.length) return;
-      createFooterBanner(items);
-    } catch (error) {
-      console.warn('[MyAnjem banner footer]', error);
     }
+    if (!footer) {
+      footer = document.createElement('footer');
+      footer.className = 'footer';
+      document.body.appendChild(footer);
+    }
+    // Remove old copyright-only divs when a real semantic footer is available.
+    document.querySelectorAll('div.footer').forEach(el => { if (el !== footer) el.remove(); });
+    const containingMain = footer.closest('main');
+    if (containingMain && containingMain.parentNode) {
+      containingMain.parentNode.insertBefore(footer, containingMain.nextSibling);
+    }
+    footer.classList.add('site-footer');
+    footer.setAttribute('role', 'contentinfo');
+    let footerLogo = '/logo.png.png';
+    try {
+      const storedLogo = localStorage.getItem('ma2_logo') || '';
+      if (/^data:image\/(?:png|jpeg|jpg|webp|gif);base64,/i.test(storedLogo)) footerLogo = storedLogo;
+      else if (/^https:\/\//i.test(storedLogo)) footerLogo = storedLogo;
+    } catch (_) {}
+    footer.innerHTML = `
+      <div class="ma-footer-inner">
+        <section class="ma-footer-about">
+          <a class="ma-footer-brand" href="/home" aria-label="MyAnjem beranda"><img src="${escapeAttribute(footerLogo)}" alt="Logo MyAnjem"></a>
+          <p>MyAnjem menghubungkan penumpang dengan mitra pengemudi untuk perjalanan yang lebih mudah, tertata, dan nyaman.</p>
+          <div class="ma-footer-social" aria-label="Kanal resmi MyAnjem">
+            <a href="https://www.instagram.com/myanjem/" target="_blank" rel="noopener noreferrer">Instagram @myanjem</a>
+            <a href="https://www.instagram.com/prasetyastudio/" target="_blank" rel="noopener noreferrer">@prasetyastudio</a>
+            <a href="https://wa.me/6285143080554" target="_blank" rel="noopener noreferrer">WhatsApp</a>
+          </div>
+          <button class="ma-install-app" type="button" data-ma-install-app><i class="bx bx-download" aria-hidden="true"></i><span>Install aplikasi MyAnjem</span></button>
+        </section>
+        <section class="ma-footer-column"><h2>Layanan</h2><a href="/order">Pesan perjalanan</a><a href="/track">Lacak pesanan</a><a href="/invoice">Invoice perjalanan</a><a href="/driver">Portal driver</a></section>
+        <section class="ma-footer-column"><h2>Informasi</h2><a href="/about">Tentang MyAnjem</a><a href="/mentalhealth">Sehat Jiwa</a><a href="/account">Akun pengguna</a><a href="/invoice">Invoice</a></section>
+        <section class="ma-footer-column ma-footer-contact"><h2>Hubungi kami</h2><a href="https://wa.me/6285143080554" target="_blank" rel="noopener noreferrer">WhatsApp +62 851-4308-0554</a><a href="tel:+6285143080554">Telepon</a><a href="mailto:anjem.my.id@gmail.com">anjem.my.id@gmail.com · Jam Kerja</a><a href="mailto:prasetyastudioservicehub@gmail.com">prasetyastudioservicehub@gmail.com · 24 Jam</a><span>Ikuti Instagram @myanjem dan @prasetyastudio.</span></section>
+      </div>
+      <div class="ma-footer-bottom"><span>© ${new Date().getFullYear()} MyAnjem. Hak cipta dilindungi.</span><span>Your Ride, Your Way.</span></div>`;
+    return footer;
+  }
+
+  function escapeHtml(value){
+    return String(value == null ? '' : value).replace(/[&<>"']/g, char => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[char]));
+  }
+  function escapeAttribute(value){ return escapeHtml(value).replace(/`/g, '&#96;'); }
+
+  function refreshHeaderAccount(){
+    const header = document.querySelector('.app-header');
+    if (!header) return;
+    const session = readRiderSession();
+    const profile = session.profile || {};
+    const name = String(profile.name || (session.role === 'driver' ? 'Driver MyAnjem' : session.role === 'admin' ? 'Admin MyAnjem' : 'Akun MyAnjem')).trim();
+    const initial = (name.replace(/[^\p{L}\p{N}]/gu, '').charAt(0) || 'A').toUpperCase();
+    const photo = safeProfilePhoto(profile);
+    const accountLabel = session.role === 'driver' ? 'Portal driver' : session.role === 'admin' ? 'Panel admin' : 'Akun saya';
+
+    const updateAccountLink = link => {
+      if (!link) return;
+      link.classList.remove('ma-login-link', 'ma-profile-link');
+      if (!session.token) {
+        link.classList.add('ma-login-link');
+        link.href = '/account?auth=login';
+        link.textContent = 'Login';
+        link.title = 'Login ke akun MyAnjem';
+        link.setAttribute('aria-label', 'Login ke akun MyAnjem');
+      } else {
+        link.classList.add('ma-profile-link');
+        link.href = session.href;
+        link.title = accountLabel;
+        link.setAttribute('aria-label', 'Buka ' + accountLabel.toLowerCase() + ' ' + name);
+        link.innerHTML = photo ? `<img src="${escapeAttribute(photo)}" alt="">` : `<span>${escapeHtml(initial)}</span>`;
+      }
+    };
+
+    updateAccountLink(header.querySelector('[data-ma-account-link]'));
+    updateAccountLink(header.querySelector('[data-ma-mobile-account-link]'));
+  }
+
+  function syncGlobalAuthUi(){ refreshHeaderAccount(); }
+
+  let deferredInstallPrompt = null;
+
+  function setupPwaInstall(){
+    const buttons = () => Array.from(document.querySelectorAll('[data-ma-install-app]'));
+    window.addEventListener('beforeinstallprompt', event => {
+      event.preventDefault();
+      deferredInstallPrompt = event;
+      buttons().forEach(button => { button.disabled = false; button.setAttribute('aria-label', 'Install aplikasi MyAnjem'); });
+    });
+    window.addEventListener('appinstalled', () => {
+      deferredInstallPrompt = null;
+      buttons().forEach(button => { button.hidden = true; });
+    });
+    document.addEventListener('click', async event => {
+      const button = event.target.closest('[data-ma-install-app]');
+      if (!button) return;
+      if (!deferredInstallPrompt) {
+        window.alert('Untuk memasang MyAnjem melalui Chrome, buka menu ⋮ lalu pilih “Install app” atau “Tambahkan ke layar utama”.');
+        return;
+      }
+      button.disabled = true;
+      try {
+        await deferredInstallPrompt.prompt();
+        const choice = await deferredInstallPrompt.userChoice;
+        if (choice && choice.outcome === 'accepted') button.hidden = true;
+      } catch (error) {
+        console.warn('[MyAnjem PWA] Prompt instalasi gagal:', error);
+        window.alert('Menu instalasi belum dapat dibuka. Gunakan menu Chrome ⋮ lalu pilih “Install app”.');
+      } finally {
+        deferredInstallPrompt = null;
+        button.disabled = false;
+      }
+    });
   }
 
   function enablePageTransitions(){
@@ -236,7 +275,22 @@
     }, true);
   }
 
-  function boot(){ loadFooterBanners(); enablePageTransitions(); }
+  function boot(){
+    buildHeader();
+    findFooter();
+    setupPwaInstall();
+    buildMobileNavigation();
+    syncGlobalAuthUi();
+    window.addEventListener('storage', event => {
+      if (['ma2_rider_token','ma2_rider_snapshot','ma2_driver_token','ma2_driver_snapshot','ma2_admin_token','ma2_admin_snapshot'].includes(event.key)) syncGlobalAuthUi();
+    });
+    window.addEventListener('ma:authchange', syncGlobalAuthUi);
+    window.addEventListener('pageshow', syncGlobalAuthUi);
+    enablePageTransitions();
+    if ('serviceWorker' in navigator && location.protocol === 'https:') {
+      navigator.serviceWorker.register('/sw.js').catch(error => console.warn('[MyAnjem PWA] Service worker tidak dapat didaftarkan:', error));
+    }
+  }
   if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', boot, { once: true });
   else boot();
 })();
